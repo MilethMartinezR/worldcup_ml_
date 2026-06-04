@@ -1,0 +1,179 @@
+{% extends "base.html" %}
+{% block title %}EDA{% endblock %}
+
+{% block content %}
+<div class="mb-lg">
+  <h1 class="font-headline-lg text-headline-lg text-on-surface">Análisis Exploratorio de Datos</h1>
+  <p class="font-body-md text-body-md text-on-surface-variant mt-xs">
+    Distribuciones, patrones y correlaciones del dataset WorldCupMatches.
+  </p>
+</div>
+
+{% if general and not general.get('error') %}
+<!-- KPIs -->
+<div class="grid grid-cols-2 lg:grid-cols-4 gap-md mb-lg">
+  {% set kpis = [
+    ('sports_soccer', 'bg-secondary-container text-on-secondary-container', general.total_matches, 'Partidos'),
+    ('flag', 'bg-surface-container text-primary', general.avg_goals_per_match, 'Goles / partido'),
+    ('groups', 'bg-surface-container-highest text-on-surface-variant', general.total_teams, 'Selecciones'),
+    ('stadium', 'bg-tertiary-fixed text-on-tertiary-fixed-variant', general.total_stadiums, 'Estadios')
+  ] %}
+  {% for icon, chip, value, label in kpis %}
+  <div class="card p-md flex items-center gap-md">
+    <div class="w-12 h-12 rounded-full flex items-center justify-center {{ chip }}">
+      <span class="material-symbols-outlined">{{ icon }}</span>
+    </div>
+    <div>
+      <p class="font-label-md text-label-md text-on-surface-variant uppercase">{{ label }}</p>
+      <p class="font-headline-md text-headline-md">{{ value }}</p>
+    </div>
+  </div>
+  {% endfor %}
+</div>
+{% endif %}
+
+<!-- Bento de gráficos -->
+<div class="bento-grid">
+  {% if general and general.result_distribution %}
+  <div class="card p-md col-span-12 lg:col-span-4">
+    <h3 class="font-title-lg text-title-lg mb-md">Distribución de Resultados</h3>
+    <div class="relative h-[300px]"><canvas id="chartResultDist"></canvas></div>
+  </div>
+  {% endif %}
+
+  <div class="card p-md col-span-12 {% if general and general.result_distribution %}lg:col-span-8{% endif %}">
+    <h3 class="font-title-lg text-title-lg">Promedio de Goles por Estadio</h3>
+    <p class="font-label-md text-label-md text-on-surface-variant mb-md normal-case tracking-normal">Top 15 estadios</p>
+    <div class="relative h-[360px]"><canvas id="chartGoalsStadium"></canvas></div>
+  </div>
+
+  <div class="card p-md col-span-12">
+    <h3 class="font-title-lg text-title-lg mb-md">Tasa de Resultados por Ciudad</h3>
+    <div class="relative h-[360px]"><canvas id="chartWinCity"></canvas></div>
+  </div>
+
+  <div class="card p-md col-span-12 lg:col-span-6">
+    <h3 class="font-title-lg text-title-lg mb-md">Evolución de Goles</h3>
+    <div class="relative h-[300px]"><canvas id="chartGoalsYear"></canvas></div>
+  </div>
+  <div class="card p-md col-span-12 lg:col-span-6">
+    <h3 class="font-title-lg text-title-lg mb-md">Evolución de Asistencia</h3>
+    <div class="relative h-[300px]"><canvas id="chartAttYear"></canvas></div>
+  </div>
+
+  <div class="card p-md col-span-12 lg:col-span-7">
+    <h3 class="font-title-lg text-title-lg mb-md">Top 10 Selecciones por Victorias</h3>
+    <div class="relative h-[340px]"><canvas id="chartTopTeams"></canvas></div>
+  </div>
+  <div class="card p-md col-span-12 lg:col-span-5">
+    <h3 class="font-title-lg text-title-lg mb-md">Asistencia Promedio por Resultado</h3>
+    <div class="relative h-[340px]"><canvas id="chartAttResult"></canvas></div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+const PALETTE = (window.__WC_PALETTE && window.__WC_PALETTE.length >= 6) ? window.__WC_PALETTE : ['#006c49','#b87500','#ba1a1a','#0b1c30','#7c839b','#45464d'];
+const COLORS = {
+  win:  PALETTE[0], draw: PALETTE[1], loss: PALETTE[2],
+  slate: PALETTE[3], muted: PALETTE[4], gray: PALETTE[5],
+};
+
+// ── Distribución de resultados ──
+{% if general and general.result_distribution %}
+new Chart(document.getElementById('chartResultDist'), {
+  type: 'doughnut',
+  data: {
+    labels: ['Victoria local (win)', 'Empate (draw)', 'Victoria visitante (loss)'],
+    datasets: [{
+      data: [
+        {{ general.result_distribution.get('win', 0) }},
+        {{ general.result_distribution.get('draw', 0) }},
+        {{ general.result_distribution.get('loss', 0) }},
+      ],
+      backgroundColor: [COLORS.win, COLORS.draw, COLORS.loss],
+      borderWidth: 2, borderColor: '#ffffff',
+    }]
+  },
+  options: { responsive: true, maintainAspectRatio: false, cutout: '62%',
+    plugins: { legend: { position: 'bottom' } } }
+});
+{% endif %}
+
+// ── Goles por estadio ──
+fetch('/eda/goals-by-stadium?top=15').then(r => r.json()).then(data => {
+  new Chart(document.getElementById('chartGoalsStadium'), {
+    type: 'bar',
+    data: { labels: data.map(d => d.Stadium),
+      datasets: [
+        { label: 'Goles local', data: data.map(d => d.avg_home), backgroundColor: COLORS.win },
+        { label: 'Goles visitante', data: data.map(d => d.avg_away), backgroundColor: COLORS.loss },
+      ] },
+    options: { responsive: true, maintainAspectRatio: false, indexAxis: 'y',
+      plugins: { legend: { position: 'bottom' } }, scales: { x: { beginAtZero: true } } }
+  });
+});
+
+// ── Tasa de resultados por ciudad ──
+fetch('/eda/win-rate-by-city').then(r => r.json()).then(data => {
+  const top = data.slice(0, 12);
+  new Chart(document.getElementById('chartWinCity'), {
+    type: 'bar',
+    data: { labels: top.map(d => d.City),
+      datasets: [
+        { label: 'Victoria local', data: top.map(d => +(d.home_win_rate * 100).toFixed(1)), backgroundColor: COLORS.win },
+        { label: 'Empate', data: top.map(d => +(d.draw_rate * 100).toFixed(1)), backgroundColor: COLORS.draw },
+        { label: 'Victoria visitante', data: top.map(d => +(d.away_win_rate * 100).toFixed(1)), backgroundColor: COLORS.loss },
+      ] },
+    options: { responsive: true, maintainAspectRatio: false,
+      plugins: { legend: { position: 'bottom' } }, scales: { x: { stacked: true }, y: { stacked: true, max: 100 } } }
+  });
+});
+
+// ── Evolución histórica ──
+fetch('/eda/historical-evolution').then(r => r.json()).then(data => {
+  new Chart(document.getElementById('chartGoalsYear'), {
+    type: 'line',
+    data: { labels: data.map(d => d.Year),
+      datasets: [{ label: 'Goles promedio/partido', data: data.map(d => d.avg_goals),
+        borderColor: COLORS.win, backgroundColor: COLORS.win + '22', fill: true, tension: 0.3 }] },
+    options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false } } }
+  });
+  new Chart(document.getElementById('chartAttYear'), {
+    type: 'line',
+    data: { labels: data.map(d => d.Year),
+      datasets: [{ label: 'Asistencia promedio', data: data.map(d => d.avg_attendance),
+        borderColor: COLORS.slate, backgroundColor: COLORS.slate + '22', fill: true, tension: 0.3 }] },
+    options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false } } }
+  });
+});
+
+// ── Top equipos ──
+fetch('/eda/top-teams?top=10').then(r => r.json()).then(data => {
+  new Chart(document.getElementById('chartTopTeams'), {
+    type: 'bar',
+    data: { labels: data.map(d => d.team),
+      datasets: [
+        { label: 'Victorias como local', data: data.map(d => d.wins_as_home), backgroundColor: COLORS.win },
+        { label: 'Victorias como visitante', data: data.map(d => d.wins_as_away), backgroundColor: COLORS.slate },
+      ] },
+    options: { responsive: true, maintainAspectRatio: false,
+      plugins: { legend: { position: 'bottom' } }, scales: { x: { stacked: true }, y: { stacked: true, beginAtZero: true } } }
+  });
+});
+
+// ── Asistencia vs resultado ──
+fetch('/eda/attendance-vs-result').then(r => r.json()).then(data => {
+  const colorMap = { win: COLORS.win, draw: COLORS.draw, loss: COLORS.loss };
+  new Chart(document.getElementById('chartAttResult'), {
+    type: 'bar',
+    data: { labels: data.map(d => d.result === 'win' ? 'Victoria local' : d.result === 'draw' ? 'Empate' : 'Victoria visitante'),
+      datasets: [{ label: 'Asistencia promedio', data: data.map(d => d.mean),
+        backgroundColor: data.map(d => colorMap[d.result] || COLORS.slate) }] },
+    options: { responsive: true, maintainAspectRatio: false,
+      plugins: { legend: { display: false } }, scales: { y: { beginAtZero: true } } }
+  });
+});
+</script>
+{% endblock %}
